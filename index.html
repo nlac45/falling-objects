@@ -9,9 +9,7 @@
   .stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
   svg{height:100vh;width:auto;max-width:100vw;aspect-ratio:736/922;overflow:visible;display:block}
   .item{visibility:hidden}
-  .replay{position:fixed;left:18px;top:18px;font:500 13px/1 system-ui,sans-serif;color:#555;
-    background:#fff;border:1px solid #ddd;border-radius:999px;padding:9px 14px;cursor:pointer;opacity:.75}
-  .replay:hover{opacity:1}
+  svg{cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 </style>
 </head>
 <body>
@@ -83,21 +81,29 @@
 </g></g></g>
 </svg>
 </div>
-<button class="replay" id="replay">다시 쏟기 ↻</button>
 <script>
 (function(){
   const svg = document.getElementById('pile');
   const items = [...svg.querySelectorAll('.item')].map(el => {
     const b = el.getBBox();
-    return { el, cx: b.x + b.width/2, cy: b.y + b.height/2, bottom: b.y + b.height };
+    return { el, cx: b.x + b.width/2, cy: b.y + b.height/2, bottom: b.y + b.height,
+             x:0, y:0, r:0, vx:0, vy:0, vr:0, mode:'wait' };
   });
   const rand = (a,b) => a + Math.random()*(b-a);
-  const G = 0.0032;                 // gravity (svg units / ms^2)
-  let start = 0, raf = 0;
+  const G = 0.0032;                 // 낙하 중력 (svg 단위 / ms^2)
+  let start = 0, raf = 0, last = 0;
 
-  function setup(){
-    // 아래쪽에 놓일 물건부터 먼저 떨어져서 위로 쌓이도록 정렬
-    const order = [...items].sort((a,b) => b.bottom - a.bottom);
+  function place(it){
+    if (Math.abs(it.x) < .01 && Math.abs(it.y) < .01 && Math.abs(it.r) < .01){
+      it.el.removeAttribute('transform'); return;
+    }
+    it.el.setAttribute('transform',
+      `translate(${it.x.toFixed(2)} ${it.y.toFixed(2)}) rotate(${it.r.toFixed(2)} ${it.cx} ${it.cy})`);
+  }
+
+  /* ---------- 1) 처음: 와르르 쏟아져 쌓이기 ---------- */
+  function pour(){
+    const order = [...items].sort((a,b) => b.bottom - a.bottom);   // 아래 물건부터 떨어짐
     order.forEach((it, i) => {
       it.delay = i*95 + rand(0,70);
       it.dy0   = -(it.bottom + rand(180, 460));
@@ -106,60 +112,85 @@
       it.rImp  = rand(-14, 14);
       it.T     = Math.sqrt(2*Math.abs(it.dy0)/G);
       it.H     = Math.min(26, Math.max(7, Math.abs(it.dy0)*0.035));
-      it.done  = false;
+      it.mode  = 'pour';
       it.el.style.visibility = 'hidden';
     });
+    start = performance.now() + 250;
+    kick();
   }
 
-  function place(it, x, y, r){
-    it.el.setAttribute('transform',
-      `translate(${x.toFixed(2)} ${y.toFixed(2)}) rotate(${r.toFixed(2)} ${it.cx} ${it.cy})`);
+  function stepPour(it, now){
+    const t = now - start - it.delay;
+    if (t < 0) return true;
+    it.el.style.visibility = 'visible';
+    if (t < it.T){
+      const p = t/it.T, q = 1-p;
+      it.x = it.dx0*q; it.y = it.dy0*(1-p*p);
+      it.r = it.rImp + (it.r0-it.rImp)*Math.pow(q,1.3);
+    } else {
+      const s = (t - it.T)/1000;
+      if (s > 1.6){ it.x = it.y = it.r = 0; it.vx = it.vy = it.vr = 0; it.mode = 'rest'; place(it); return false; }
+      it.x = 0;
+      it.y = -it.H*Math.exp(-5.5*s)*Math.abs(Math.sin(Math.PI*s/0.2));
+      it.r = it.rImp*Math.exp(-4.5*s)*Math.cos(2*Math.PI*s/0.42);
+    }
+    place(it);
+    return true;
+  }
+
+  /* ---------- 2) 누르면: 톡 튀었다가 제자리로 ---------- */
+  const K = 95, C = 8.5, KR = 75, CR = 7;      // 스프링 세기 / 감쇠
+  function stepSpring(it, dt){
+    it.vx += (-K*it.x  - C*it.vx)*dt;  it.x += it.vx*dt;
+    it.vy += (-K*it.y  - C*it.vy)*dt;  it.y += it.vy*dt;
+    it.vr += (-KR*it.r - CR*it.vr)*dt; it.r += it.vr*dt;
+    const moving = Math.abs(it.x)+Math.abs(it.y)+Math.abs(it.r) > .05 ||
+                   Math.abs(it.vx)+Math.abs(it.vy)+Math.abs(it.vr) > .5;
+    if (!moving){ it.x = it.y = it.r = it.vx = it.vy = it.vr = 0; it.mode = 'rest'; }
+    place(it);
+    return moving;
   }
 
   function frame(now){
+    const dt = Math.min(0.033, (now - (last || now))/1000); last = now;
     let alive = false;
     for (const it of items){
-      if (it.done) continue;
-      const t = now - start - it.delay;
-      if (t < 0){ alive = true; continue; }
-      it.el.style.visibility = 'visible';
-      if (t < it.T){                      // 낙하
-        const p = t/it.T, q = 1-p;
-        place(it, it.dx0*q, it.dy0*(1-p*p), it.rImp + (it.r0-it.rImp)*Math.pow(q,1.3));
-        alive = true;
-      } else {                            // 착지 후 통통 튀며 자리잡기
-        const s = (t - it.T)/1000;
-        if (s > 1.6){ it.el.removeAttribute('transform'); it.done = true; continue; }
-        const y = -it.H*Math.exp(-5.5*s)*Math.abs(Math.sin(Math.PI*s/0.2));
-        const r = it.rImp*Math.exp(-4.5*s)*Math.cos(2*Math.PI*s/0.42);
-        place(it, 0, y, r);
-        alive = true;
-      }
+      if (it.mode === 'pour')   alive = stepPour(it, now) || alive;
+      else if (it.mode === 'spring') alive = stepSpring(it, dt) || alive;
     }
-    if (alive) raf = requestAnimationFrame(frame);
+    raf = alive ? requestAnimationFrame(frame) : 0;
+    if (!raf) last = 0;
   }
+  function kick(){ if (!raf){ last = 0; raf = requestAnimationFrame(frame); } }
 
-  function play(){
-    cancelAnimationFrame(raf);
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches){
-      items.forEach(it => { it.el.removeAttribute('transform'); it.el.style.visibility='visible'; });
-      return;
+  svg.addEventListener('pointerdown', e => {
+    const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+    const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+    const hit = e.target.closest && e.target.closest('.item');
+    for (const it of items){
+      if (it.mode === 'pour' || it.mode === 'wait') continue;
+      const dx = it.cx - p.x, dy = it.cy - p.y, d = Math.hypot(dx, dy) || 1;
+      let f = 520*Math.exp(-d/150);                       // 가까울수록 크게 밀림
+      if (it.el === hit) f += 380;                         // 누른 물건은 더 크게 튐
+      if (f < 12) continue;
+      it.vx += dx/d*f*0.8;
+      it.vy += dy/d*f*0.5 - f*0.7;                         // 살짝 위로 튀어 오름
+      it.vr += (Math.random() < .5 ? -1 : 1) * f * rand(0.5, 0.9);
+      it.mode = 'spring';
     }
-    setup();
-    start = performance.now() + 250;
-    raf = requestAnimationFrame(frame);
-  }
+    kick();
+  });
 
-  document.getElementById('replay').addEventListener('click', play);
-
-  // 위젯(iframe)으로 넣었을 때 화면에 보이는 순간 재생 시작
-  if ('IntersectionObserver' in window){
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches){
+    items.forEach(it => { it.mode = 'rest'; it.el.style.visibility = 'visible'; });
+  } else if ('IntersectionObserver' in window){
+    // 위젯(iframe)으로 넣었을 때 화면에 보이는 순간 쏟아지기 시작
     const io = new IntersectionObserver(entries => {
-      if (entries.some(e => e.isIntersecting)){ io.disconnect(); play(); }
+      if (entries.some(e => e.isIntersecting)){ io.disconnect(); pour(); }
     }, { threshold: 0.35 });
     io.observe(svg);
   } else {
-    play();
+    pour();
   }
 })();
 </script>
