@@ -9,7 +9,7 @@
   .stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
   svg{height:100vh;width:auto;max-width:100vw;aspect-ratio:736/922;overflow:visible;display:block}
   .item{visibility:hidden}
-  svg{cursor:pointer;touch-action:pan-y pinch-zoom;-webkit-tap-highlight-color:transparent}
+  svg{cursor:pointer;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 </style>
 </head>
 <body>
@@ -168,9 +168,24 @@
     const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
     return pt.matrixTransform(svg.getScreenCTM().inverse());
   };
+  let prev = null;
   const clamp = (v,m) => Math.max(-m, Math.min(m, v));
 
+  // 마우스는 누르는 순간, 터치는 '톡' 두드렸을 때(끌지 않았을 때) 튀어 오름
+  let touchStart = null;
   svg.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse') bounce(e);
+    else { touchStart = { x: e.clientX, y: e.clientY, t: performance.now() }; prev = null; }
+  });
+  svg.addEventListener('pointerup', e => {
+    if (e.pointerType !== 'mouse'){
+      if (touchStart && Math.hypot(e.clientX - touchStart.x, e.clientY - touchStart.y) < 12 &&
+          performance.now() - touchStart.t < 400) bounce(e);
+      touchStart = null; prev = null;
+    }
+  });
+
+  function bounce(e){
     const p = toSvg(e);
     const hit = e.target.closest && e.target.closest('.item');
     for (const it of items){
@@ -185,10 +200,9 @@
       it.mode = 'spring';
     }
     kick();
-  });
+  }
 
   /* ---------- 3) 휘적이면: 지나간 자리의 물건이 그 방향으로 밀림 ---------- */
-  let prev = null;
   function sweep(e){
     const p = toSvg(e);
     if (!prev){ prev = p; return; }
