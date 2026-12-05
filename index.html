@@ -151,7 +151,16 @@
   }
 
   document.getElementById('replay').addEventListener('click', play);
-  play();
+
+  // 위젯(iframe)으로 넣었을 때 화면에 보이는 순간 재생 시작
+  if ('IntersectionObserver' in window){
+    const io = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)){ io.disconnect(); play(); }
+    }, { threshold: 0.35 });
+    io.observe(svg);
+  } else {
+    play();
+  }
 })();
 </script>
 </body>
